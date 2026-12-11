@@ -92,7 +92,8 @@
   <div id="error" class="error bad hidden"></div>
   <div id="out"></div>
 
-  <footer>Requests are made by your local HeadsUp server, not your browser.</footer>
+  <footer>Requests are made by the HeadsUp server, not your browser. Private and internal addresses are blocked.
+    · <a href="https://github.com/lpfader/curl_lookup" style="color:inherit">Source on GitHub</a></footer>
 </main>
 
 <script>
@@ -386,7 +387,7 @@ async function run(url) {
     history.replaceState(null, "", "?url=" + encodeURIComponent(url));
   } catch (err) {
     $("error").textContent = err.message === "Failed to fetch"
-      ? "Can't reach the HeadsUp server. Is `node server.js` running?" : err.message;
+      ? "Can't reach the HeadsUp server. If you're running it yourself, is `node server.js` still running?" : err.message;
     $("error").classList.remove("hidden");
   } finally {
     $("go").disabled = false;
