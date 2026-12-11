@@ -77,16 +77,17 @@
 <body>
 <main>
   <h1>HeadsUp</h1>
-  <p class="tag">Like <code>curl -I</code>, but it tells you what the response actually means.</p>
+  <p class="tag">Like <code>curl -I</code>, but it tells you what the response actually means — and what the site is built with.</p>
 
   <form id="form">
     <input id="url" type="text" placeholder="example.com" autocomplete="off" autofocus required>
     <button id="go" type="submit">Inspect</button>
   </form>
   <div class="examples">Try:
-    <a data-u="example.com">example.com</a>
+    <a data-u="wordpress.org">wordpress.org</a>
     <a data-u="github.com">github.com</a>
     <a data-u="http://google.com">http://google.com</a>
+    <a data-u="example.com">example.com</a>
   </div>
 
   <div id="error" class="error bad hidden"></div>
@@ -290,6 +291,45 @@ function render(data) {
   </section>`;
 
   if (data.error) html += `<div class="error warn">${esc(data.error)}</div>`;
+
+  // Page title + built with
+  const site = data.site;
+  if (site) {
+    if (site.title || site.description) {
+      html += `<section class="card"><h2>The page</h2>` +
+        (site.title ? `<div class="title" style="font-size:18px;font-weight:600">${esc(site.title)}</div>` : "") +
+        (site.description ? `<div class="sub" style="color:var(--muted);margin-top:4px">${esc(site.description)}</div>` : "") +
+        `</section>`;
+    }
+    const tech = site.tech || [];
+    const confClass = (c) => (c === "Very likely" ? "good" : c === "Likely" ? "info" : "warn");
+    html += `<section class="card"><h2>Built with</h2>`;
+    if (tech.length) {
+      const main = tech.find((t) => !t.addon) || tech[0];
+      const rest = tech.filter((t) => t !== main);
+      html += `<div class="verdict">
+          <div><div class="title" style="font-size:24px">${esc(main.name)}${main.version ? ` <span style="font-weight:400;color:var(--muted);font-size:18px">${esc(main.version)}</span>` : ""}</div>
+          <div class="sub" style="word-break:normal">${esc(main.type)} · <span class="pill ${confClass(main.confidence)}">${esc(main.confidence)}</span></div></div>
+        </div>
+        <ul class="checks" style="margin-top:10px">` +
+        main.evidence.map((e) => `<li><span class="icon" style="color:var(--muted)">›</span><div class="why">${esc(e)}</div></li>`).join("") +
+        `</ul>`;
+      if (rest.length) {
+        html += `<div class="k" style="margin-top:14px;font-size:13px;color:var(--muted)">Also spotted</div><ul class="checks">` +
+          rest.map((t) => `<li><span class="icon" style="color:var(--muted)">+</span><div>
+            <div class="name">${esc(t.name)}${t.version ? " " + esc(t.version) : ""} <span class="pill ${confClass(t.confidence)}">${esc(t.confidence)}</span></div>
+            <div class="why">${esc(t.type)}${t.addon ? " (add-on for " + esc(t.addon) + ")" : ""} — ${esc(t.evidence.join("; "))}</div></div></li>`).join("") +
+          `</ul>`;
+      }
+    } else {
+      html += `<div class="title" style="font-size:18px;font-weight:600">No known CMS detected</div>
+        <div class="why" style="color:var(--muted)">It may be custom-built, use a "headless" CMS that leaves no clues, or block automated visitors.</div>`;
+    }
+    if (site.otherGenerators?.length)
+      html += `<p class="why" style="margin:12px 0 0;color:var(--muted)">The page also says it was made with: <strong>${esc(site.otherGenerators.join(", "))}</strong></p>`;
+    if (site.note) html += `<p class="why" style="margin:12px 0 0;color:var(--warn)">${esc(site.note)}</p>`;
+    html += `</section>`;
+  }
 
   if (hops.length > 1) {
     html += `<section class="card"><h2>Redirect chain</h2><ul class="chain">` +

@@ -10,6 +10,8 @@ const dns = require("node:dns");
 const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
+const zlib = require("node:zlib");
+const { detect } = require("./detect");
 
 const PORT = Number(process.env.PORT) || 3000;
 // Locally, only accept connections from this computer. On Render (which sets
@@ -17,6 +19,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1");
 const MAX_REDIRECTS = 10;
 const TIMEOUT_MS = 10000;
+const MAX_BODY = 1024 * 1024; // read at most 1 MB of HTML for CMS detection
+const USER_AGENT = "Mozilla/5.0 (compatible; HeadsUp/1.0; +https://github.com/lpfader/curl_lookup)";
 const RATE_LIMIT = Number(process.env.RATE_LIMIT) || 30; // lookups per IP per minute
 
 // ---------- block private / internal addresses (SSRF protection) ----------
@@ -95,7 +99,40 @@ function normalizeUrl(input) {
   return u.toString();
 }
 
-function request(url, method) {
+// Read up to MAX_BODY bytes of a response, decompressing if needed.
+// A cut-off or broken body is fine: we only need enough to spot clues.
+function readBody(res) {
+  return new Promise((resolve) => {
+    const enc = String(res.headers["content-encoding"] || "").toLowerCase().trim();
+    // Flush options let a cut-off compressed body still yield what arrived.
+    const sync = { finishFlush: zlib.constants.Z_SYNC_FLUSH };
+    let stream = res;
+    if (enc === "gzip" || enc === "x-gzip") stream = res.pipe(zlib.createGunzip(sync));
+    else if (enc === "deflate") stream = res.pipe(zlib.createInflate(sync));
+    else if (enc === "br") stream = res.pipe(zlib.createBrotliDecompress({ finishFlush: zlib.constants.BROTLI_OPERATION_FLUSH }));
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      res.destroy();
+      resolve(Buffer.concat(chunks).subarray(0, MAX_BODY).toString("utf8"));
+    };
+    stream.on("data", (c) => { chunks.push(c); size += c.length; if (size >= MAX_BODY) finish(); });
+    stream.on("end", finish);
+    stream.on("close", finish);
+    stream.on("error", finish);
+    // If the connection drops mid-way, let the decompressor flush what it has.
+    // (Don't finish on res "close": with compression, the decompressor may
+    // still be working on the last bytes when the raw response closes.)
+    const dropped = () => (stream === res ? finish() : stream.end());
+    res.on("aborted", dropped);
+    res.on("error", dropped);
+  });
+}
+
+function request(url, method, { withBody = false } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === "https:" ? https : http;
@@ -104,20 +141,27 @@ function request(url, method) {
       method,
       lookup: safeLookup,
       timeout: TIMEOUT_MS,
-      headers: { "user-agent": "HeadsUp/1.0 (+https://github.com/lpfader/curl_lookup)", accept: "*/*" },
-    }, (res) => {
+      headers: {
+        "user-agent": USER_AGENT,
+        accept: withBody ? "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" : "*/*",
+        "accept-encoding": "gzip, deflate, br",
+      },
+    }, async (res) => {
       const headers = [];
       for (let i = 0; i < res.rawHeaders.length; i += 2) {
         headers.push([res.rawHeaders[i].toLowerCase(), res.rawHeaders[i + 1]]);
       }
-      res.destroy(); // headers are all we need; never download the body
-      resolve({
+      const hop = {
         url, method,
         status: res.statusCode,
         statusText: res.statusMessage || "",
         timeMs: Date.now() - started,
         headers,
-      });
+      };
+      const isHtml = /html/i.test(res.headers["content-type"] || "");
+      if (withBody && isHtml) hop.body = await readBody(res);
+      else res.destroy(); // headers are all we need
+      resolve(hop);
     });
     req.on("timeout", () => {
       const err = new Error("timeout");
@@ -151,9 +195,30 @@ async function inspect(rawUrl) {
       }
       continue;
     }
-    return { hops };
+    return { hops, site: await siteInfo(hop) };
   }
   return { hops, error: `Stopped after ${MAX_REDIRECTS} redirects.` };
+}
+
+// Fetch the final page's HTML (GET) and work out what it's built with.
+// If that fails, fall back to guessing from the headers alone.
+async function siteInfo(lastHop) {
+  let headers = lastHop.headers;
+  let html = "";
+  let note = null;
+  try {
+    const page = await request(lastHop.url, "GET", { withBody: true });
+    if (page.body !== undefined) {
+      html = page.body;
+      headers = [...lastHop.headers, ...page.headers.filter(([n]) => n === "set-cookie")];
+    } else {
+      note = "The address isn't an HTML page, so only the headers were checked.";
+    }
+    if (page.status >= 400) note = `The page returned ${page.status} when HeadsUp asked for it, so results may be incomplete.`;
+  } catch {
+    note = "Couldn't download the page, so only the headers were checked.";
+  }
+  return { ...detect(headers, html), note };
 }
 
 function friendlyError(err) {
