@@ -292,43 +292,61 @@ function render(data) {
 
   if (data.error) html += `<div class="error warn">${esc(data.error)}</div>`;
 
-  // Page title + built with
+  // Likely CMS (the headline answer), then the page's title/description
   const site = data.site;
   if (site) {
+    const tech = site.tech || [];
+    const confClass = (c) => (c === "Very likely" ? "good" : c === "Likely" ? "info" : "warn");
+    const CMS_TYPES = ["CMS", "Site builder", "E-commerce"];
+    const cms = tech.find((t) => CMS_TYPES.includes(t.type) && !t.addon);
+    const stack = tech.find((t) => !CMS_TYPES.includes(t.type));
+    const big = (s) => `<div class="title" style="font-size:24px;font-weight:600">${s}</div>`;
+    const explain = (s) => `<div class="why" style="color:var(--muted);margin-top:4px">${s}</div>`;
+    const evidenceList = (t) => `<ul class="checks" style="margin-top:10px">` +
+      t.evidence.map((e) => `<li><span class="icon" style="color:var(--muted)">›</span><div class="why">${esc(e)}</div></li>`).join("") + `</ul>`;
+
+    html += `<section class="card"><h2>Likely CMS</h2>`;
+    let shown = null;
+    if (cms) {
+      shown = cms;
+      html += big(esc(cms.name) + (cms.version ? ` <span style="font-weight:400;color:var(--muted);font-size:18px">${esc(cms.version)}</span>` : "")) +
+        `<div class="sub" style="word-break:normal;margin-top:2px">${esc(cms.type)} · <span class="pill ${confClass(cms.confidence)}">${esc(cms.confidence)}</span></div>` +
+        evidenceList(cms);
+    } else if (stack && stack.type === "Static site generator") {
+      shown = stack;
+      html += big("No CMS — static site") +
+        explain(`Built with <strong>${esc(stack.name)}${stack.version ? " " + esc(stack.version) : ""}</strong>, a static site generator. ` +
+          `The pages are written as files and turned into plain HTML ahead of time, so there's usually no CMS behind it.`) +
+        evidenceList(stack);
+    } else if (stack) {
+      shown = stack;
+      html += big("Custom or headless CMS") +
+        explain(`No off-the-shelf CMS was found. The site is built with <strong>${esc(stack.name)}</strong>, a programming framework. ` +
+          `Sites like this usually keep their content in a custom-built system or a "headless" CMS (such as Contentful, Sanity or Strapi), which leaves no fingerprints in the page.`) +
+        evidenceList(stack);
+    } else {
+      html += big("No known CMS detected") +
+        explain(`It may be custom-built, use a "headless" CMS that leaves no clues, or block automated visitors.`);
+    }
+    const rest = tech.filter((t) => t !== shown);
+    if (rest.length) {
+      html += `<div class="k" style="margin-top:14px;font-size:13px;color:var(--muted)">Also spotted</div><ul class="checks">` +
+        rest.map((t) => `<li><span class="icon" style="color:var(--muted)">+</span><div>
+          <div class="name">${esc(t.name)}${t.version ? " " + esc(t.version) : ""} <span class="pill ${confClass(t.confidence)}">${esc(t.confidence)}</span></div>
+          <div class="why">${esc(t.type)}${t.addon ? " (add-on for " + esc(t.addon) + ")" : ""} — ${esc(t.evidence.join("; "))}</div></div></li>`).join("") +
+        `</ul>`;
+    }
+    if (site.otherGenerators?.length)
+      html += `<p class="why" style="margin:12px 0 0;color:var(--muted)">The page also says it was made with: <strong>${esc(site.otherGenerators.join(", "))}</strong></p>`;
+    if (site.note) html += `<p class="why" style="margin:12px 0 0;color:var(--warn)">${esc(site.note)}</p>`;
+    html += `</section>`;
+
     if (site.title || site.description) {
       html += `<section class="card"><h2>The page</h2>` +
         (site.title ? `<div class="title" style="font-size:18px;font-weight:600">${esc(site.title)}</div>` : "") +
         (site.description ? `<div class="sub" style="color:var(--muted);margin-top:4px">${esc(site.description)}</div>` : "") +
         `</section>`;
     }
-    const tech = site.tech || [];
-    const confClass = (c) => (c === "Very likely" ? "good" : c === "Likely" ? "info" : "warn");
-    html += `<section class="card"><h2>Built with</h2>`;
-    if (tech.length) {
-      const main = tech.find((t) => !t.addon) || tech[0];
-      const rest = tech.filter((t) => t !== main);
-      html += `<div class="verdict">
-          <div><div class="title" style="font-size:24px">${esc(main.name)}${main.version ? ` <span style="font-weight:400;color:var(--muted);font-size:18px">${esc(main.version)}</span>` : ""}</div>
-          <div class="sub" style="word-break:normal">${esc(main.type)} · <span class="pill ${confClass(main.confidence)}">${esc(main.confidence)}</span></div></div>
-        </div>
-        <ul class="checks" style="margin-top:10px">` +
-        main.evidence.map((e) => `<li><span class="icon" style="color:var(--muted)">›</span><div class="why">${esc(e)}</div></li>`).join("") +
-        `</ul>`;
-      if (rest.length) {
-        html += `<div class="k" style="margin-top:14px;font-size:13px;color:var(--muted)">Also spotted</div><ul class="checks">` +
-          rest.map((t) => `<li><span class="icon" style="color:var(--muted)">+</span><div>
-            <div class="name">${esc(t.name)}${t.version ? " " + esc(t.version) : ""} <span class="pill ${confClass(t.confidence)}">${esc(t.confidence)}</span></div>
-            <div class="why">${esc(t.type)}${t.addon ? " (add-on for " + esc(t.addon) + ")" : ""} — ${esc(t.evidence.join("; "))}</div></div></li>`).join("") +
-          `</ul>`;
-      }
-    } else {
-      html += `<div class="title" style="font-size:18px;font-weight:600">No known CMS detected</div>
-        <div class="why" style="color:var(--muted)">It may be custom-built, use a "headless" CMS that leaves no clues, or block automated visitors.</div>`;
-    }
-    if (site.otherGenerators?.length)
-      html += `<p class="why" style="margin:12px 0 0;color:var(--muted)">The page also says it was made with: <strong>${esc(site.otherGenerators.join(", "))}</strong></p>`;
-    if (site.note) html += `<p class="why" style="margin:12px 0 0;color:var(--warn)">${esc(site.note)}</p>`;
-    html += `</section>`;
   }
 
   if (hops.length > 1) {
